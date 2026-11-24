@@ -1,0 +1,6 @@
+{
+  "name": "PulseRelay",
+  "description": "Minimalist iOS-inspired WhatsApp automation control center with remote pairing-code linking, millisecond delay tuning, and silent keyword triggers.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

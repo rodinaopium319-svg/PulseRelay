@@ -1,0 +1,14 @@
+services:
+  pulserelay-backend:
+    build: .
+    container_name: pulserelay-backend
+    restart: unless-stopped
+    ports:
+      - "8080:8080"
+    env_file:
+      - .env
+    volumes:
+      - pulserelay_data:/app/data
+
+volumes:
+  pulserelay_data:
