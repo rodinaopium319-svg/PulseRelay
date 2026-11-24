@@ -1,0 +1,120 @@
+name: Android Debug Build
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-debug-apk:
+    name: Build Debug APK
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 21 (Temurin)
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+
+      - name: Set up Android SDK & accept licenses
+        uses: android-actions/setup-android@v4
+        with:
+          accept-android-sdk-licenses: true
+          log-accepted-android-sdk-licenses: false
+
+      - name: Set up Gradle & enable caching
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '9.3.1'
+          cache-read-only: false
+
+      - name: Ensure debug.keystore exists
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ ! -f debug.keystore ]; then
+            if [ -s debug.keystore.base64 ]; then
+              echo "Attempting to restore debug.keystore from debug.keystore.base64..."
+              if base64 -d debug.keystore.base64 > debug.keystore 2>/dev/null && \
+                 keytool -list -keystore debug.keystore -storepass android -alias androiddebugkey >/dev/null 2>&1; then
+                echo "Restored debug.keystore successfully."
+              else
+                echo "debug.keystore.base64 could not be verified; removing and regenerating."
+                rm -f debug.keystore
+              fi
+            fi
+
+            if [ ! -f debug.keystore ]; then
+              echo "Generating debug.keystore with keytool..."
+              keytool -genkeypair -v \
+                -keystore debug.keystore \
+                -storepass android \
+                -alias androiddebugkey \
+                -keypass android \
+                -keyalg RSA \
+                -keysize 2048 \
+                -validity 10000 \
+                -dname "CN=Android Debug,O=Android,C=US"
+            fi
+          else
+            echo "Existing debug.keystore found."
+          fi
+
+      - name: Build Debug APK
+        id: gradle_build
+        shell: bash
+        run: |
+          set -o pipefail
+          GRADLE_CMD="gradle"
+          if [ -x "./gradlew" ]; then
+            GRADLE_CMD="./gradlew"
+          elif [ -f "./gradlew" ]; then
+            chmod +x ./gradlew
+            GRADLE_CMD="./gradlew"
+          fi
+
+          echo "Using Gradle command: $GRADLE_CMD"
+          "$GRADLE_CMD" --version
+
+          if ! "$GRADLE_CMD" :app:assembleDebug --stacktrace --console=plain --no-daemon 2>&1 | tee build-output.log; then
+            echo "## Build Failed" >> "$GITHUB_STEP_SUMMARY"
+            echo "Gradle task \`:app:assembleDebug\` failed. Key error lines:" >> "$GITHUB_STEP_SUMMARY"
+            echo '```text' >> "$GITHUB_STEP_SUMMARY"
+            grep -nE "FAILURE:|What went wrong:|Execution failed|e: file://|ERROR:|Exception:" build-output.log | tail -n 40 >> "$GITHUB_STEP_SUMMARY" || tail -n 60 build-output.log >> "$GITHUB_STEP_SUMMARY"
+            echo '```' >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+
+          echo "## Build Succeeded" >> "$GITHUB_STEP_SUMMARY"
+          echo "Debug APK generated:" >> "$GITHUB_STEP_SUMMARY"
+          ls -lh app/build/outputs/apk/debug/*.apk >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload Debug APK artifact
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-debug-apk
+          path: app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Upload build diagnostics on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-build-diagnostics
+          path: |
+            build-output.log
+            build/reports/problems/
+            app/build/reports/
+          if-no-files-found: ignore
+          retention-days: 7
